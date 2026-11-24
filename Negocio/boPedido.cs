@@ -5,6 +5,7 @@ using Persistencia;
 using System;
 using System.Collections.Generic;
 using System.Data;
+using System.Globalization;
 
 namespace Negocio
 {
@@ -178,6 +179,11 @@ namespace Negocio
                 case 30:
                     {
                         this.InserirMovelMar(arquivoIm, callBack);
+                        break;
+                    }
+                case 50:
+                    {
+                        this.InserirBentec(arquivoIm, callBack);
                         break;
                     }
             }
@@ -1665,6 +1671,99 @@ private void InserirRomanzza(voArquivoIm arquivoIm, Action<int, int, List<Pedido
             }
 
             callBack(arquivoIm.ArquivoItens.Count, 0, _listVoPedido);
+        }
+
+        /// <summary>
+        /// Bentec (controle 50) — arquivo EDI posicional de largura fixa com tres
+        /// tipos de registro
+        ///   * 010  cabecalho (cliente/ambiente) — nao vira peca
+        ///   * 020  lista de corte (materia-prima) — nao tem etiqueta
+        ///   * 030  peca/volume com etiqueta — e o que vira pedido
+        ///
+        /// Posicoes 0-based na linha crua do registro 030 (191 caracteres):
+        ///   produto  22 + 15 | medidas 37 + 30 | descricao1 67 + 80
+        ///   etiqueta 147 + 10 | volume 157 + 4 | sequencia 161 + 4
+        ///   qtde 165 + 15 | cliente fixo (010)
+        ///
+        /// As medidas vem no formato "365#852#13#645#00" e entram na DESCRICAO1
+        /// separadas por "x" (PEDIDO nao tem coluna propria para medida).
+        /// </summary>
+        private void InserirBentec(voArquivoIm arquivoIm, Action<int, int, List<PedidoImport>> callBack)
+        {
+            const string CLIENTE_FIXO = "EVL PREMIUM MOVEIS PLANEJADOS LTDA";
+
+            List<PedidoImport> _listVoPedido = new List<PedidoImport>();
+
+            for (int i = 0; i < arquivoIm.ArquivoItens.Count; i++)
+            {
+                callBack(arquivoIm.ArquivoItens.Count, i, null);
+
+                var linhaArquivo = arquivoIm.ArquivoItens[i].Linha;
+
+                // so o registro 030 (peca/volume) tem etiqueta
+                if (string.IsNullOrEmpty(linhaArquivo) ||
+                    !linhaArquivo.StartsWith("030", StringComparison.Ordinal) ||
+                    linhaArquivo.Length < 191)
+                    continue;
+
+                string etiqueta = RecortarBentec(linhaArquivo, 147, 10);
+                if (etiqueta.Length == 0)
+                    continue;
+
+                string descricao = RecortarBentec(linhaArquivo, 67, 80);
+                string medidas = RecortarBentec(linhaArquivo, 37, 30).Replace('#', 'x');
+                if (medidas.Length > 0)
+                    descricao = string.IsNullOrEmpty(descricao) ? medidas : descricao + " " + medidas;
+
+                PedidoImport _voPedido = new PedidoImport
+                {
+                    ARQUIVO = arquivoIm.FileName,
+                    ETIQUETA = etiqueta,
+                    PRODUTO = RecortarBentec(linhaArquivo, 22, 15),
+                    DESCRICAO1 = descricao,
+                    PECLIENTE = RecortarBentec(linhaArquivo, 12, 10, true),
+                    ORDCOMPRA = "--",
+                    CLIENTE = CLIENTE_FIXO,
+                    VOLUME = NumeroBentec(RecortarBentec(linhaArquivo, 157, 4, true)),
+                    SEQUENCIA = NumeroBentec(RecortarBentec(linhaArquivo, 161, 4, true)),
+                    QTDE = NumeroBentec(RecortarBentec(linhaArquivo, 165, 15)),
+                    STATUS = 0,
+                    IdBox = 1,
+                    IdLayout = arquivoIm.LayoutId,
+                    DATAINC = DateTime.Now
+                };
+
+                _listVoPedido.Add(_voPedido);
+            }
+
+            callBack(arquivoIm.ArquivoItens.Count, 0, _listVoPedido);
+        }
+
+        /// <summary>Recorta um campo de largura fixa (posicao 0-based) e apara os espacos.</summary>
+        private static string RecortarBentec(string linha, int posicao, int tamanho, bool semZeros = false)
+        {
+            if (string.IsNullOrEmpty(linha) || posicao >= linha.Length)
+                return string.Empty;
+
+            int comprimento = Math.Min(tamanho, linha.Length - posicao);
+            string texto = linha.Substring(posicao, comprimento).Trim();
+            return semZeros ? texto.TrimStart('0') : texto;
+        }
+
+        /// <summary>Numero em pt-BR ("1.234,56") ou en-US ("1234.56"), como a importacao do app web.</summary>
+        private static decimal NumeroBentec(string valor)
+        {
+            if (string.IsNullOrWhiteSpace(valor))
+                return 0;
+
+            string texto = valor.Replace(" ", string.Empty);
+            if (texto.Contains(",") && texto.Contains("."))
+                texto = texto.Replace(".", string.Empty).Replace(",", ".");
+            else if (texto.Contains(","))
+                texto = texto.Replace(",", ".");
+
+            decimal numero;
+            return decimal.TryParse(texto, NumberStyles.Number, CultureInfo.InvariantCulture, out numero) ? numero : 0;
         }
     }
 }

@@ -40,12 +40,4 @@ namespace Persistencia
                 Client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", jwt);
         }
     }
-
-    public static class Conexao
-    {
-        private static readonly IApiConnection _instancia = new ApiConnection();
-
-        public static IApiConnection RetornaConexao(string conexao = null) => _instancia;
-        public static IApiConnection RetornaApi() => _instancia;
-    }
 }
