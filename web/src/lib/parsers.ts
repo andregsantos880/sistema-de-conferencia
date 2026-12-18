@@ -21,7 +21,9 @@ export type Campo =
   | 'qtde'
   | 'etiqueta'
   | 'volume'
-  | 'sequencia';
+  | 'sequencia'
+  /** Medidas da peça em zona própria (ex.: "365#852#13#645#00"). */
+  | 'medidas';
 
 export type MapaLayout = {
   separador?: string;
@@ -39,6 +41,14 @@ export type LayoutFabrica = {
   delimitador: string;
   linhaInicial: number;
   temCabecalho: boolean;
+  /**
+   * Prefixo do tipo de registro que vira peça (ex.: '030').
+   *
+   * Arquivo EDI costuma trazer vários registros no mesmo arquivo (010 cabeçalho,
+   * 020 lista de corte, 030 peça). Sem o filtro, os outros viram linha inválida.
+   * Fica gravado em `fixos._registro` para não exigir coluna nova no banco.
+   */
+  registro?: string;
   /** Posicional: ignora linhas menores que isto (ex.: Transpaese exige 70). */
   linhaMinima?: number;
   campos: Partial<Record<Campo, number | CampoPosicional>>;
@@ -86,6 +96,7 @@ export const CAMPOS_MAPEAIVEIS: ReadonlyArray<{ campo: Campo; titulo: string; ob
   { campo: 'etiqueta', titulo: 'Etiqueta (código de barras)', obrigatorio: true },
   { campo: 'produto', titulo: 'Produto (código)', obrigatorio: false },
   { campo: 'descricao1', titulo: 'Descrição do produto', obrigatorio: false },
+  { campo: 'medidas', titulo: 'Medidas (larg#alt#esp)', obrigatorio: false },
   { campo: 'qtde', titulo: 'Quantidade', obrigatorio: false },
   { campo: 'ordcompra', titulo: 'Ordem de compra', obrigatorio: false },
   { campo: 'pecliente', titulo: 'Pedido do cliente', obrigatorio: false },
@@ -97,12 +108,14 @@ export const CAMPOS_MAPEAIVEIS: ReadonlyArray<{ campo: Campo; titulo: string; ob
 /** Converte o layout gravado no banco (snake_case) para o formato da leitura. */
 export function comoLayoutFabrica(salvo: LayoutSalvo | null): LayoutFabrica | null {
   if (!salvo) return null;
+  const registro = String(salvo.registro ?? '').trim();
   return {
     tipo: salvo.tipo === 'posicional' ? 'posicional' : 'delimitado',
     delimitador: salvo.delimitador,
     linhaInicial: Number(salvo.linha_inicial) || 1,
     temCabecalho: !!salvo.tem_cabecalho,
     linhaMinima: Number(salvo.linha_minima) || 0,
+    registro: registro || undefined,
     campos: (salvo.campos ?? {}) as Partial<Record<Campo, number | CampoPosicional>>,
     fixos: (salvo.fixos ?? {}) as Partial<Record<Campo, string | number>>,
     derivados: (salvo.derivados ?? {}) as Partial<Record<Campo, RegraDerivada>>,
@@ -132,6 +145,7 @@ const CABECALHOS: Record<Campo, string[]> = {
   pecliente: ['PECLIENTE', 'PE_CLIENTE', 'PEDIDO', 'PEDIDOCLIENTE'],
   produto: ['PRODUTO', 'CODIGO', 'COD', 'SKU'],
   descricao1: ['DESCRICAO', 'DESCRICAO1', 'DESCRIÇÃO', 'PRODUTO_DESCRICAO'],
+  medidas: ['MEDIDAS', 'MEDIDA', 'DIMENSOES', 'DIMENSAO', 'MEASURES'],
   qtde: ['QTDE', 'QUANTIDADE', 'QTD'],
   etiqueta: ['ETIQUETA', 'BARCODE', 'CODIGO_BARRAS', 'SEQ_ETIQUETA'],
   volume: ['VOLUME', 'VOL', 'CAIXA'],
@@ -395,7 +409,15 @@ export function analisarArquivo(
 
   const layout = opcoes.layout ?? null;
   const inicio = Math.max(0, (layout?.linhaInicial ?? 1) - 1);
-  const uteis = inicio > 0 ? linhasBrutas.slice(inicio) : linhasBrutas;
+  const aposInicio = inicio > 0 ? linhasBrutas.slice(inicio) : linhasBrutas;
+
+  /*
+   * Arquivo com vários tipos de registro (EDI): só as linhas do tipo escolhido
+   * viram peça. Ex.: Bentec traz 010 (cabeçalho), 020 (lista de corte) e 030
+   * (peça/volume); o layout grava `registro: '030'` e o resto é ignorado.
+   */
+  const registro = (layout?.registro ?? '').trim();
+  const uteis = registro ? aposInicio.filter((linha) => linha.startsWith(registro)) : aposInicio;
 
   const tipo: TipoLayout = layout?.tipo ?? 'delimitado';
   let separador: string;
@@ -508,13 +530,22 @@ export function analisarArquivo(
 
     const cliente = valor('cliente') || 'NÃO INFORMADO';
 
+    /* medidas da peça entram na descrição: "PORTA LARGXALT 365x852x13x645x00" */
+    const descricao = valor('descricao1');
+    const medidas = valor('medidas').replace(/#/g, 'x');
+    const descricaoComMedidas = medidas
+      ? descricao
+        ? `${descricao} ${medidas}`
+        : medidas
+      : descricao;
+
     linhas.push({
       arquivo: opcoes.nomeArquivo,
       ordcompra: valor('ordcompra'),
       cliente,
       pecliente: valor('pecliente'),
       produto,
-      descricao1: valor('descricao1'),
+      descricao1: descricaoComMedidas,
       qtde: paraNumero(valor('qtde')),
       etiqueta,
       volume: paraNumero(valor('volume')),

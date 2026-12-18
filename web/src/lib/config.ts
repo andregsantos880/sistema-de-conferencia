@@ -39,7 +39,7 @@ export const COLUNAS_GRID = [
   { campo: 'cliente', titulo: 'CLIENTE', largura: 170 },
   { campo: 'pecliente', titulo: 'PE CLIENTE', largura: 100 },
   { campo: 'produto', titulo: 'PRODUTO', largura: 110 },
-  { campo: 'descricao1', titulo: 'DESCRIÇÃO', largura: 190 },
+  { campo: 'descricao1', titulo: 'DESCRIÇÃO', largura: 260 },
   { campo: 'qtde', titulo: 'QTDE', largura: 70 },
   { campo: 'etiqueta', titulo: 'ETIQUETA', largura: 130 },
   { campo: 'sequencia', titulo: 'SEQUÊNCIA', largura: 90 },

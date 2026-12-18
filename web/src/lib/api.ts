@@ -315,8 +315,34 @@ export async function listarBoxes(): Promise<Array<{ idbox: number; nmbox: strin
 /* ------------------------------------------------------------------ pedidos -- */
 
 export async function listarPedidos(idlayout: number): Promise<Pedido[]> {
-  const pedidos = await rpc<Pedido[]>('pedidos_listar', { p_idlayout: idlayout });
-  return pedidos ?? [];
+  const todos: Pedido[] = [];
+  const limite = 1000;
+  let offset = 0;
+
+  /*
+   * O PostgREST corta o resultado de RPC em 1000 linhas. Buscamos em páginas
+   * (p_limite/p_offset da migração 00118) para a tela ver a fábrica inteira.
+   * Se a migração ainda não foi aplicada, a primeira página falha e voltamos
+   * para a chamada única de antes.
+   */
+  for (;;) {
+    try {
+      const pagina = await rpc<Pedido[]>('pedidos_listar', {
+        p_idlayout: idlayout,
+        p_limite: limite,
+        p_offset: offset,
+      });
+      todos.push(...(pagina ?? []));
+      if (!pagina || pagina.length < limite) break;
+      offset += limite;
+    } catch (falha) {
+      if (offset > 0) break; /* já tinha página(s); encerra com o que veio */
+      const unica = await rpc<Pedido[]>('pedidos_listar', { p_idlayout: idlayout });
+      return unica ?? [];
+    }
+  }
+
+  return todos;
 }
 
 /** Baixa de UMA etiqueta — gravada na hora a cada bipagem com sucesso. */
@@ -454,6 +480,8 @@ export type LayoutSalvo = {
   tem_cabecalho: boolean;
   /** Posicional: ignora linhas menores que isto. */
   linha_minima: number;
+  /** Prefixo do tipo de registro que vira peça (ex.: '030'); null = todas. */
+  registro?: string | null;
   campos: Record<string, number | { pos: number; len: number; zeros?: boolean }>;
   /** Valor usado quando o campo vier vazio. */
   fixos: Record<string, string | number>;
@@ -500,7 +528,7 @@ export async function lerLayoutFabrica(controle: number): Promise<LayoutSalvo | 
 }
 
 export async function salvarLayoutFabrica(controle: number, layout: LayoutSalvo): Promise<void> {
-  await rpc<number>('layout_salvar', {
+  const corpo = {
     p_controle: controle,
     p_tipo: layout.tipo,
     p_delimitador: layout.delimitador,
@@ -510,7 +538,26 @@ export async function salvarLayoutFabrica(controle: number, layout: LayoutSalvo)
     p_campos: layout.campos,
     p_fixos: layout.fixos,
     p_derivados: layout.derivados,
-  });
+  };
+
+  const registro = (layout.registro ?? '').trim();
+
+  /*
+   * A coluna `registro` vem da migração 00116. Se o banco ainda não a tem, o
+   * RPC recusa o parâmetro — nesse caso salvamos o layout sem ele, para não
+   * impedir o cadastro das demais configurações.
+   */
+  if (registro) {
+    try {
+      await rpc<number>('layout_salvar', { ...corpo, p_registro: registro });
+      return;
+    } catch (falha) {
+      const texto = falha instanceof Error ? falha.message : String(falha);
+      if (!/p_registro|registro/i.test(texto)) throw falha;
+    }
+  }
+
+  await rpc<number>('layout_salvar', corpo);
 }
 
 export async function excluirLayoutFabrica(controle: number): Promise<void> {

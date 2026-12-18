@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  columnResizingFeature,
+  columnSizingFeature,
   createSortedRowModel,
   rowSelectionFeature,
   rowSortingFeature,
   tableFeatures,
   useTable,
   type ColumnDef,
+  type ColumnSizingState,
   type RowSelectionState,
   type SortingState,
 } from '@tanstack/react-table';
@@ -25,7 +28,6 @@ import {
   type UsuarioLogado,
 } from '../lib/api';
 import {
-  COLUNAS_GRID,
   colunasVisiveis,
   diasRestantesTeste,
   OPCOES_BUSCA,
@@ -106,6 +108,8 @@ function ItemMenuTopo({
 const features = tableFeatures({
   rowSelectionFeature,
   rowSortingFeature,
+  columnSizingFeature,
+  columnResizingFeature,
   sortedRowModel: createSortedRowModel(),
 });
 
@@ -153,6 +157,11 @@ function montarColunas(perfil: string): Array<ColumnDef<typeof features, LinhaGr
     id: coluna.campo,
     accessorFn: (linha: LinhaGrid) => valorExibicao(linha, coluna.campo),
     header: coluna.titulo,
+    /* largura inicial (o usuário ajusta arrastando a borda do cabeçalho) */
+    size: coluna.largura,
+    minSize: 60,
+    maxSize: 900,
+    enableResizing: true,
     /* ordena pelo valor CRU do pedido (número como número, não como texto) */
     sortFn: (linhaA, linhaB) =>
       compararValores(
@@ -163,10 +172,32 @@ function montarColunas(perfil: string): Array<ColumnDef<typeof features, LinhaGr
   }));
 }
 
-/** Largura mínima por coluna (o `size` do TanStack v9 só existe com columnSizing registrado). */
-const LARGURAS: Record<string, number> = Object.fromEntries(
-  COLUNAS_GRID.map((coluna) => [coluna.campo, coluna.largura]),
-);
+/** Larguras ajustadas pelo usuário — guardadas no navegador. */
+const CHAVE_LARGURAS = 'sysconf.conferencia.larguras';
+
+function lerLargurasSalvas(): ColumnSizingState {
+  try {
+    const bruto = localStorage.getItem(CHAVE_LARGURAS);
+    if (!bruto) return {};
+    const dados = JSON.parse(bruto) as Record<string, unknown>;
+    const saida: ColumnSizingState = {};
+    for (const [campo, valor] of Object.entries(dados)) {
+      const numero = Number(valor);
+      if (Number.isFinite(numero) && numero >= 60 && numero <= 900) saida[campo] = numero;
+    }
+    return saida;
+  } catch {
+    return {};
+  }
+}
+
+function salvarLarguras(larguras: ColumnSizingState) {
+  try {
+    localStorage.setItem(CHAVE_LARGURAS, JSON.stringify(larguras));
+  } catch {
+    /* navegador sem storage: a largura vale só nesta sessão */
+  }
+}
 
 function tocarSom(som: Som) {
   switch (som) {
@@ -235,6 +266,8 @@ export default function Conferencia({
   const [rowSelection, setRowSelection] = useState<RowSelectionState>({});
   /** Ordenação das colunas (clique no cabeçalho: asc → desc → sem ordenação). */
   const [sorting, setSorting] = useState<SortingState>([]);
+  /** Larguras ajustadas pelo usuário (arrastando a borda do cabeçalho). */
+  const [columnSizing, setColumnSizing] = useState<ColumnSizingState>(lerLargurasSalvas);
   /** Menu hambúrguer do topo (fecha ao clicar fora). */
   const [menuTopo, setMenuTopo] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -557,9 +590,19 @@ export default function Conferencia({
     columns,
     data: linhasDoGrid,
     getRowId: (linha: LinhaGrid) => String(linha.id),
-    state: { rowSelection, sorting },
+    state: { rowSelection, sorting, columnSizing },
     onRowSelectionChange: setRowSelection,
     onSortingChange: setSorting,
+    onColumnSizingChange: (atualizador) => {
+      setColumnSizing((anterior) => {
+        const proximo =
+          typeof atualizador === 'function' ? atualizador(anterior) : atualizador;
+        salvarLarguras(proximo);
+        return proximo;
+      });
+    },
+    enableColumnResizing: true,
+    columnResizeMode: 'onChange',
   });
 
   /* -------------------------------------------------------- conferência ---- */
@@ -1172,7 +1215,10 @@ export default function Conferencia({
 
       {/* Só esta área rola. */}
       <div className="tabela-scroll min-h-0 flex-1 overflow-auto">
-        <table className="sem-selecao w-full border-collapse text-xs">
+        <table
+          className="sem-selecao border-collapse text-xs table-fixed"
+          style={{ width: table.getTotalSize(), minWidth: '100%' }}
+        >
           <thead className="sticky top-0 z-10 bg-slate-700 text-white">
             {table.getHeaderGroups().map((headerGroup) => (
               <tr key={headerGroup.id}>
@@ -1182,16 +1228,16 @@ export default function Conferencia({
                   return (
                     <th
                       key={header.id}
-                      style={{ minWidth: LARGURAS[header.column.id] }}
+                      style={{ width: header.getSize(), minWidth: header.getSize() }}
                       onClick={header.column.getToggleSortingHandler() as undefined | (() => void)}
                       title={
                         direcao
                           ? direcao === 'asc'
                             ? 'Ordenado do menor para o maior (clique para inverter)'
                             : 'Ordenado do maior para o menor (clique para tirar a ordenação)'
-                          : 'Clique para ordenar'
+                          : 'Clique para ordenar · arraste a borda para ajustar a largura'
                       }
-                      className="cursor-pointer select-none border border-slate-600 px-2 py-1.5 text-left font-semibold hover:bg-slate-600"
+                      className="relative cursor-pointer select-none border border-slate-600 px-2 py-1.5 text-left font-semibold hover:bg-slate-600"
                     >
                       <span className="inline-flex items-center gap-1">
                         {header.isPlaceholder ? null : <table.FlexRender header={header} />}
@@ -1199,6 +1245,17 @@ export default function Conferencia({
                           {direcao === 'asc' ? '▲' : direcao === 'desc' ? '▼' : '↕'}
                         </span>
                       </span>
+                      {header.column.getCanResize() && (
+                        <span
+                          onMouseDown={header.getResizeHandler()}
+                          onTouchStart={header.getResizeHandler()}
+                          onClick={(e) => e.stopPropagation()}
+                          title="Arraste para ajustar a largura"
+                          className={`absolute top-0 right-0 h-full w-1.5 cursor-col-resize select-none ${
+                            header.column.getIsResizing() ? 'bg-emerald-400' : 'bg-transparent hover:bg-emerald-400/60'
+                          }`}
+                        />
+                      )}
                     </th>
                   );
                 })}
@@ -1223,11 +1280,19 @@ export default function Conferencia({
                     setMenu({ x: e.clientX, y: e.clientY, id: row.id });
                   }}
                 >
-                  {row.getAllCells().map((cell) => (
-                    <td key={cell.id} className="truncate border border-slate-300 px-2 py-1">
-                      <table.FlexRender cell={cell} />
-                    </td>
-                  ))}
+                  {row.getAllCells().map((cell) => {
+                    const valor = String(cell.getValue() ?? '');
+                    return (
+                      <td
+                        key={cell.id}
+                        style={{ width: cell.column.getSize(), minWidth: cell.column.getSize() }}
+                        title={valor}
+                        className="truncate border border-slate-300 px-2 py-1"
+                      >
+                        <table.FlexRender cell={cell} />
+                      </td>
+                    );
+                  })}
                 </tr>
               );
             })}

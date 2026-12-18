@@ -143,6 +143,8 @@ export default function ConfigLayoutFabrica({ fabrica, onFechar, onSalvo }: Prop
   const [linhaInicial, setLinhaInicial] = useState('1');
   const [temCabecalho, setTemCabecalho] = useState(false);
   const [linhaMinima, setLinhaMinima] = useState('0');
+  /** Prefixo do registro que vira peça (ex.: '030') em arquivo EDI multi-registro. */
+  const [registro, setRegistro] = useState('');
   const [colunas, setColunas] = useState<MapaColunas>({});
   const [geoms, setGeoms] = useState<Partial<Record<Campo, Geom>>>({});
   const [fixos, setFixos] = useState<Partial<Record<Campo, string>>>({});
@@ -165,6 +167,7 @@ export default function ConfigLayoutFabrica({ fabrica, onFechar, onSalvo }: Prop
         setLinhaInicial(String(salvo.linha_inicial ?? 1));
         setTemCabecalho(!!salvo.tem_cabecalho);
         setLinhaMinima(String(salvo.linha_minima ?? 0));
+        setRegistro(String(salvo.registro ?? '').trim());
 
         const colunasSalvas: MapaColunas = {};
         const geomsSalvos: Partial<Record<Campo, Geom>> = {};
@@ -183,7 +186,9 @@ export default function ConfigLayoutFabrica({ fabrica, onFechar, onSalvo }: Prop
         setGeoms(geomsSalvos);
         setFixos(
           Object.fromEntries(
-            Object.entries(salvo.fixos ?? {}).map(([campo, valor]) => [campo, String(valor)]),
+            Object.entries(salvo.fixos ?? {})
+              .filter(([campo]) => campo !== '_registro')
+              .map(([campo, valor]) => [campo, String(valor)]),
           ),
         );
         setRegras(
@@ -232,17 +237,20 @@ export default function ConfigLayoutFabrica({ fabrica, onFechar, onSalvo }: Prop
       if (fixo !== undefined && fixo !== '') valoresFixos[campo] = fixo;
     }
 
+    const prefixo = registro.trim();
+
     return {
       tipo,
       delimitador,
       linhaInicial: Math.max(1, numero(linhaInicial, 1)),
       temCabecalho,
       linhaMinima: Math.max(0, numero(linhaMinima)),
+      registro: prefixo || undefined,
       campos,
       fixos: valoresFixos,
       derivados,
     };
-  }, [tipo, delimitador, linhaInicial, temCabecalho, linhaMinima, colunas, geoms, fixos, regras]);
+  }, [tipo, delimitador, linhaInicial, temCabecalho, linhaMinima, registro, colunas, geoms, fixos, regras]);
 
   const temEtiqueta = layoutAtual.campos.etiqueta !== undefined;
 
@@ -647,6 +655,18 @@ export default function ConfigLayoutFabrica({ fabrica, onFechar, onSalvo }: Prop
                   min={1}
                   value={linhaInicial}
                   onChange={(e) => setLinhaInicial(e.target.value)}
+                  className={campoPequeno}
+                />
+              </label>
+              <label className="text-[11px] text-slate-600">
+                <span className="block">Tipo de registro (prefixo)</span>
+                <input
+                  type="text"
+                  maxLength={6}
+                  placeholder="ex.: 030"
+                  value={registro}
+                  onChange={(e) => setRegistro(e.target.value)}
+                  title="Só as linhas que começam com este prefixo viram peça. Use quando o arquivo EDI traz vários tipos de registro (010, 020, 030...)."
                   className={campoPequeno}
                 />
               </label>
